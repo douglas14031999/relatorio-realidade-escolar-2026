@@ -36,6 +36,14 @@ const TEXTO = { Escolas: ['B:B'], Respostas: ['A:A'], Observacoes: ['E:E', 'G:G'
 let _SS = null;
 const _SHEETS = {};
 let _CACHE = {};
+let _ACTIVE_LOCK = null;
+
+function releaseActiveLock() {
+  if (_ACTIVE_LOCK) {
+    try { _ACTIVE_LOCK.releaseLock(); } catch (x) { }
+    _ACTIVE_LOCK = null;
+  }
+}
 
 function getSS() {
   if (!_SS) _SS = SpreadsheetApp.getActiveSpreadsheet();
@@ -112,63 +120,98 @@ function doGet() { return out({ ok: true, servico: 'Relatório da Realidade Esco
 
 function doPost(e) {
   _CACHE = {};
-  const lock = LockService.getScriptLock();
+  _ACTIVE_LOCK = null;
+  const READ_ACTIONS = { login: 1, disponiveis: 1, load: 1, foto: 1, admin_resumo: 1, admin_relatorio: 1 };
+  let req;
   try {
-    lock.waitLock(25000);
-    return out(roteia(JSON.parse(e.postData.contents)));
+    if (!e || !e.postData || !e.postData.contents) {
+      return out({ ok: false, erro: 'Requisição inválida.' });
+    }
+    req = JSON.parse(e.postData.contents);
+  } catch (err) {
+    return out({ ok: false, erro: 'JSON inválido: ' + err });
+  }
+
+  const action = String(req.action || '');
+  const isRead = !!READ_ACTIONS[action];
+  const lock = isRead ? null : LockService.getScriptLock();
+  try {
+    if (lock) {
+      lock.waitLock(25000);
+      _ACTIVE_LOCK = lock;
+    }
+    return out(roteia(req));
   } catch (err) {
     return out({ ok: false, erro: 'Erro no servidor: ' + err });
   } finally {
-    try { lock.releaseLock(); } catch (x) { }
+    releaseActiveLock();
   }
 }
 
 /* ---------- configuração: prazo, e-mail admin e appUrl ---------- */
-function prazo() {
-  if (_CACHE.prazo !== undefined) return _CACHE.prazo;
-  const l = aba('Config').getDataRange().getValues().slice(1).find(x => x[0] === 'prazo');
-  _CACHE.prazo = l ? dia(l[1]) : '';
-  return _CACHE.prazo;
+function _configMap() {
+  if (_CACHE.config) return _CACHE.config;
+  const sc = CacheService.getScriptCache();
+  try {
+    const raw = sc.get('config_map');
+    if (raw) {
+      _CACHE.config = JSON.parse(raw);
+      return _CACHE.config;
+    }
+  } catch (x) { }
+  const map = {};
+  const vals = aba('Config').getDataRange().getValues().slice(1);
+  vals.forEach(x => {
+    const k = String(x[0] || '').trim();
+    if (!k) return;
+    map[k] = k === 'prazo' ? dia(x[1]) : String(x[1] || '').trim();
+  });
+  _CACHE.config = map;
+  try { sc.put('config_map', JSON.stringify(map), 300); } catch (x) { }
+  return map;
 }
-function gravaPrazo(p) {
-  _CACHE.prazo = p;
+function _setConfig(chave, valor) {
+  const map = _configMap();
+  map[chave] = valor;
+  _CACHE.config = map;
   const s = aba('Config'), d = s.getDataRange().getValues();
-  const n = d.findIndex((x, k) => k > 0 && x[0] === 'prazo');
-  if (n > 0) s.getRange(n + 1, 2).setValue(p); else s.appendRow(['prazo', p]);
+  const n = d.findIndex((x, k) => k > 0 && String(x[0] || '').trim() === chave);
+  if (n > 0) s.getRange(n + 1, 2).setValue(valor); else s.appendRow([chave, valor]);
+  try { CacheService.getScriptCache().put('config_map', JSON.stringify(map), 300); } catch (x) { }
 }
+function prazo() { return _configMap().prazo || ''; }
+function gravaPrazo(p) { _setConfig('prazo', p); }
 function encerrado() { const p = prazo(); return !!p && hoje() > p; }
 
-function adminEmail() {
-  if (_CACHE.adminEmail !== undefined) return _CACHE.adminEmail;
-  const l = aba('Config').getDataRange().getValues().slice(1).find(x => x[0] === 'admin_email');
-  _CACHE.adminEmail = l ? String(l[1] || '').trim() : '';
-  return _CACHE.adminEmail;
-}
-function gravaAdminEmail(email) {
-  _CACHE.adminEmail = email;
-  const s = aba('Config'), d = s.getDataRange().getValues();
-  const n = d.findIndex((x, k) => k > 0 && x[0] === 'admin_email');
-  if (n > 0) s.getRange(n + 1, 2).setValue(email); else s.appendRow(['admin_email', email]);
-}
+function adminEmail() { return _configMap().admin_email || ''; }
+function gravaAdminEmail(email) { _setConfig('admin_email', email); }
 
 function appUrl() {
-  if (_CACHE.appUrl !== undefined) return _CACHE.appUrl;
-  const l = aba('Config').getDataRange().getValues().slice(1).find(x => x[0] === 'app_url');
-  const saved = l ? String(l[1] || '').trim() : '';
-  _CACHE.appUrl = (/^https?:\/\//i.test(saved) ? saved : (typeof URL_PADRAO_SISTEMA !== 'undefined' ? URL_PADRAO_SISTEMA : ''));
-  return _CACHE.appUrl;
+  const saved = _configMap().app_url || '';
+  return (/^https?:\/\//i.test(saved) ? saved : (typeof URL_PADRAO_SISTEMA !== 'undefined' ? URL_PADRAO_SISTEMA : ''));
 }
 function gravaAppUrl(url) {
   if (!url || !/^https?:\/\//i.test(url)) return;
-  _CACHE.appUrl = url;
-  const s = aba('Config'), d = s.getDataRange().getValues();
-  const n = d.findIndex((x, k) => k > 0 && x[0] === 'app_url');
-  if (n > 0) s.getRange(n + 1, 2).setValue(url); else s.appendRow(['app_url', url]);
+  const atual = _configMap().app_url || '';
+  if (atual === url) return;
+  _setConfig('app_url', url);
 }
 
 /* ---------- leitura de dados ---------- */
+function _invalidaEscolas() {
+  _CACHE.escolas = null;
+  try { CacheService.getScriptCache().remove('escolas_v1'); } catch (x) { }
+}
 function escolas() {
   if (_CACHE.escolas) return _CACHE.escolas;
+  const sc = CacheService.getScriptCache();
+  try {
+    const raw = sc.get('escolas_v1');
+    if (raw) {
+      _CACHE.escolas = JSON.parse(raw);
+      return _CACHE.escolas;
+    }
+  } catch (x) { }
   const values = aba('Escolas').getDataRange().getValues();
   if (values.length <= 1) return [];
   const header = values[0].map(h => String(h || '').trim());
@@ -191,6 +234,7 @@ function escolas() {
     };
   }).filter(x => x.escola);
   _CACHE.escolas = list;
+  try { sc.put('escolas_v1', JSON.stringify(list), 180); } catch (x) { }
   return list;
 }
 
@@ -688,7 +732,10 @@ function roteia(r) {
     return foto(r.id);
   }
 
-  if (a === 'login') return resumo(cpf);
+  if (a === 'login') {
+    if (cpf.length !== 11) return { ok: false, erro: 'CPF inválido. Confira os 11 números.' };
+    return resumo(cpf);
+  }
   if (a === 'disponiveis') return { ok: true, escolas: escolas().filter(x => !x.cpf).map(x => x.escola) };
   
   if (a === 'vincular') {
@@ -705,7 +752,7 @@ function roteia(r) {
     
     garantirColunasEscolas(aba('Escolas'));
     aba('Escolas').getRange(x.row, 2, 1, 5).setValues([[cpf, nome, r.funcao || '', email, new Date()]]);
-    _CACHE.escolas = null;
+    _invalidaEscolas();
     return resumo(cpf);
   }
 
@@ -716,7 +763,7 @@ function roteia(r) {
     if (!x) return { ok: false, erro: 'Escola não vinculada a este CPF.' };
     garantirColunasEscolas(aba('Escolas'));
     aba('Escolas').getRange(x.row, 5).setValue(email);
-    _CACHE.escolas = null;
+    _invalidaEscolas();
     return { ok: true, email };
   }
 
@@ -746,19 +793,21 @@ function roteia(r) {
     const respNome = esc ? esc.nome : (r.nome || '');
     const respFunc = esc ? esc.funcao : '';
 
-    if (r.concluida && pendente(r.escola, r.etapa)) {
-      atende(r.escola, r.etapa);
-      enviarEmailCorrecao(r.escola, respNome, respFunc, r.etapa, r.titulo || '', r.appUrl);
-    }
+    const deveEnviarCorrecao = !!(r.concluida && pendente(r.escola, r.etapa));
+    if (deveEnviarCorrecao) atende(r.escola, r.etapa);
+    const deveEnviarFim = !!(r.etapa === 'fim' && r.concluida);
 
-    if (r.etapa === 'fim' && r.concluida) {
-      enviarEmailFinalizacao(r.escola, respNome, respFunc, r.appUrl);
+    if (deveEnviarCorrecao || deveEnviarFim) {
+      releaseActiveLock();
+      if (deveEnviarCorrecao) enviarEmailCorrecao(r.escola, respNome, respFunc, r.etapa, r.titulo || '', r.appUrl);
+      if (deveEnviarFim) enviarEmailFinalizacao(r.escola, respNome, respFunc, r.appUrl);
     }
 
     return { ok: true };
   }
   if (a === 'upload') {
     if (encerrado() && !pendente(r.escola, 'anexo')) return { ok: false, erro: 'O prazo para edição terminou.' };
+    if (!r.data) return { ok: false, erro: 'Imagem inválida.' };
     const blob = Utilities.newBlob(Utilities.base64Decode(r.data), 'image/jpeg', String(r.escola).slice(0, 40) + ' – ' + (r.nome || 'evidencia.jpg'));
     return { ok: true, id: pasta().createFile(blob).getId() };
   }
@@ -766,13 +815,19 @@ function roteia(r) {
 }
 
 function salva(cpf, r) {
-  const s = aba('Respostas'), d = s.getDataRange().getValues();
-  const n = d.findIndex((l, k) => k > 0 && String(l[1]).trim() === r.escola && l[2] === r.etapa);
+  const s = aba('Respostas');
+  const lastRow = s.getLastRow();
+  let n = -1;
+  if (lastRow > 1) {
+    const bc = s.getRange(2, 2, lastRow - 1, 2).getValues();
+    n = bc.findIndex(l => String(l[0]).trim() === r.escola && l[1] === r.etapa);
+  }
   const valor = String(r.valor == null ? '' : r.valor).slice(0, 49000);
   const agora = new Date();
-  if (n > 0) {
-    const concl = !!r.concluida || sim(d[n][6]);
-    s.getRange(n + 1, 1, 1, 7).setValues([[cpf, r.escola, r.etapa, r.titulo || '', valor, agora, concl]]);
+  if (n >= 0) {
+    const rowNum = n + 2;
+    const concl = !!r.concluida || sim(s.getRange(rowNum, 7).getValue());
+    s.getRange(rowNum, 1, 1, 7).setValues([[cpf, r.escola, r.etapa, r.titulo || '', valor, agora, concl]]);
   } else {
     s.appendRow([cpf, r.escola, r.etapa, r.titulo || '', valor, agora, !!r.concluida]);
   }
@@ -790,18 +845,26 @@ function admin(r) {
   const a = r.action;
   if (a === 'admin_resumo') {
     const agg = {}, pend = {}, rev = {};
-    aba('Respostas').getDataRange().getValues().slice(1).forEach(l => {
-      const k = String(l[1]).trim(); if (!k) return;
-      const g = agg[k] = agg[k] || { c: {}, n: 0, u: null };
-      g.n++; if (sim(l[6])) g.c[l[2]] = 1;
-      if (l[5] instanceof Date && (!g.u || l[5] > g.u)) g.u = l[5];
-    });
-    aba('Observacoes').getDataRange().getValues().slice(1).forEach(l => {
-      const st = String(l[5] || '');
-      const k = String(l[0]).trim();
-      if (st === 'pendente') { pend[k] = (pend[k] || 0) + 1; }
-      else if (st === 'revisao') { rev[k] = (rev[k] || 0) + 1; }
-    });
+    const sResp = aba('Respostas'), lrResp = sResp.getLastRow();
+    if (lrResp > 1) {
+      const bc = sResp.getRange(2, 2, lrResp - 1, 2).getValues();
+      const fg = sResp.getRange(2, 6, lrResp - 1, 2).getValues();
+      for (let idx = 0; idx < bc.length; idx++) {
+        const k = String(bc[idx][0]).trim(); if (!k) continue;
+        const g = agg[k] = agg[k] || { c: {}, n: 0, u: null };
+        g.n++; if (sim(fg[idx][1])) g.c[bc[idx][1]] = 1;
+        if (fg[idx][0] instanceof Date && (!g.u || fg[idx][0] > g.u)) g.u = fg[idx][0];
+      }
+    }
+    const sObs = aba('Observacoes'), lrObs = sObs.getLastRow();
+    if (lrObs > 1) {
+      sObs.getRange(2, 1, lrObs - 1, 6).getValues().forEach(l => {
+        const st = String(l[5] || '');
+        const k = String(l[0]).trim();
+        if (st === 'pendente') { pend[k] = (pend[k] || 0) + 1; }
+        else if (st === 'atendida' || st === 'revisao') { rev[k] = (rev[k] || 0) + 1; }
+      });
+    }
     return {
       ok: true,
       prazo: prazo(),
@@ -843,19 +906,19 @@ function admin(r) {
     if (escolas().some(x => x.escola.toLowerCase() === n.toLowerCase())) return { ok: false, erro: 'Esta escola já está cadastrada.' };
     garantirColunasEscolas(aba('Escolas'));
     aba('Escolas').appendRow([n, '', '', '', '', '']);
-    _CACHE.escolas = null;
+    _invalidaEscolas();
     return { ok: true };
   }
   if (a === 'admin_liberar') {
     const x = escolas().find(y => y.escola === r.escola);
     if (x) aba('Escolas').getRange(x.row, 2, 1, 5).clearContent();
-    _CACHE.escolas = null;
+    _invalidaEscolas();
     return { ok: true };
   }
   if (a === 'admin_excluir') {
     const x = escolas().find(y => y.escola === r.escola);
     if (x) aba('Escolas').deleteRow(x.row);
-    _CACHE.escolas = null;
+    _invalidaEscolas();
     return { ok: true };
   }
   if (a === 'admin_prazo') {
@@ -877,7 +940,7 @@ function admin(r) {
     if (!x) return { ok: false, erro: 'Escola não encontrada.' };
     garantirColunasEscolas(aba('Escolas'));
     aba('Escolas').getRange(x.row, 5).setValue(em);
-    _CACHE.escolas = null;
+    _invalidaEscolas();
     return { ok: true, email: em };
   }
   if (a === 'admin_obs') {
@@ -890,7 +953,8 @@ function admin(r) {
     const linha = [r.escola, r.etapa, r.titulo || '', texto, hoje(), 'pendente', ''];
     if (n > 0) s.getRange(n + 1, 1, 1, 7).setValues([linha]); else s.appendRow(linha);
     
-    // Dispara e-mail de notificação para a escola
+    // Libera o lock antes de enviar e-mail (evita travar outras requisições)
+    releaseActiveLock();
     const enviado = enviarEmailObservacao(r.escola, r.etapa, r.titulo || '', texto, r.appUrl);
     return { ok: true, emailEnviado: enviado };
   }
@@ -906,13 +970,29 @@ function admin(r) {
 
 /* ---------- fotos no Drive ---------- */
 function pasta() {
+  if (_CACHE.pasta) return _CACHE.pasta;
+  const props = PropertiesService.getScriptProperties();
+  const fid = props.getProperty('FOLDER_ID_FOTOS');
+  if (fid) {
+    try {
+      const f = DriveApp.getFolderById(fid);
+      if (f && !f.isTrashed()) { _CACHE.pasta = f; return f; }
+    } catch (x) { }
+  }
   const it = DriveApp.getFoldersByName(PASTA_FOTOS);
-  return it.hasNext() ? it.next() : DriveApp.createFolder(PASTA_FOTOS);
+  const folder = it.hasNext() ? it.next() : DriveApp.createFolder(PASTA_FOTOS);
+  try { props.setProperty('FOLDER_ID_FOTOS', folder.getId()); } catch (x) { }
+  _CACHE.pasta = folder;
+  return folder;
 }
 function foto(id) {
-  const f = DriveApp.getFileById(id), pid = pasta().getId(), p = f.getParents();
-  let dentro = false;
-  while (p.hasNext()) if (p.next().getId() === pid) dentro = true;
-  if (!dentro) return { ok: false, erro: 'Arquivo não permitido.' };
-  return { ok: true, data: 'data:' + (f.getMimeType() || 'image/jpeg') + ';base64,' + Utilities.base64Encode(f.getBlob().getBytes()) };
+  try {
+    const f = DriveApp.getFileById(id), pid = pasta().getId(), p = f.getParents();
+    let dentro = false;
+    while (p.hasNext()) if (p.next().getId() === pid) dentro = true;
+    if (!dentro) return { ok: false, erro: 'Arquivo não permitido.' };
+    return { ok: true, data: 'data:' + (f.getMimeType() || 'image/jpeg') + ';base64,' + Utilities.base64Encode(f.getBlob().getBytes()) };
+  } catch (err) {
+    return { ok: false, erro: 'Foto não encontrada.' };
+  }
 }

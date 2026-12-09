@@ -2840,7 +2840,7 @@
     const CH = ['20h', '25h', '30h', '40h', 'Outra'], TURNOS = ['Manhã', 'Tarde', 'Noite', 'Integral', 'Manhã e tarde', 'Tarde e noite'];
     const ESCOL = ['Ensino fundamental incompleto', 'Ensino fundamental completo', 'Ensino médio incompleto', 'Ensino médio completo', 'Magistério', 'Superior incompleto', 'Superior completo', 'Pós-graduação (especialização)', 'Mestrado', 'Doutorado'];
     const cg = r => r.cargo === 'Outro' ? (r.cargoOutro || 'Outro') : (r.cargo || '');
-    const PH = {}; let ADM = '', AD = [];
+    const PH = {}; const ADM_CACHE = {}; const PREFETCH_LOAD = {}; let ADM = '', AD = [];
     let U = null, ESC = '', i = 0, D = {}, done = {};
     const ser = s => (!s ? '' : s.type === 'txt' ? String(D[s.id] || '') : JSON.stringify(D[s.id] || {}));
     let savedSnapshot = {};
@@ -2848,7 +2848,7 @@
       try {
         if (ADMV) {
           localStorage.setItem('rre26:session', JSON.stringify({
-            mode: 'adm', adm: ADM, escola: ESC, step: i, D, done, OBS, PRAZO, ENC
+            mode: 'adm', adm: ADM, escola: ESC, email: ESC_EMAIL, step: i, D, done, OBS, PRAZO, ENC
           }));
         } else if (ADM) {
           localStorage.setItem('rre26:session', JSON.stringify({
@@ -2970,7 +2970,41 @@
         o.appUrl = window.location.href.split('?')[0].split('#')[0];
       }
       if (demo) { return demoApi(o) }
-      const r = await fetch(API_URL, { method: 'POST', keepalive: !!ka, headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(o) }); return r.json()
+      const bodyStr = JSON.stringify(o);
+      const isRead = /^(login|disponiveis|load|foto|admin_resumo|admin_relatorio)$/.test(String(o.action || ''));
+      const timeoutMs = o.action === 'upload' ? 45000 : 20000;
+      const canKeepalive = !!ka && bodyStr.length < 60000;
+      const attempt = async () => {
+        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const tid = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : 0;
+        try {
+          const r = await fetch(API_URL, {
+            method: 'POST',
+            keepalive: canKeepalive,
+            signal: ctrl ? ctrl.signal : undefined,
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: bodyStr
+          });
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          const txt = await r.text();
+          try { return JSON.parse(txt); }
+          catch (e) { throw new Error('Resposta inválida do servidor'); }
+        } finally {
+          if (tid) clearTimeout(tid);
+        }
+      };
+      try {
+        return await attempt();
+      } catch (err) {
+        if (isRead && !canKeepalive) {
+          await new Promise(res => setTimeout(res, 400));
+          return await attempt();
+        }
+        throw err;
+      }
+    }
+    if (!demo && typeof fetch === 'function') {
+      try { fetch(API_URL, { method: 'GET' }).catch(() => { }); } catch (e) { }
     }
     const DEMO_ESC = ['PROF. JOSÉ RODRIGUES FILHO', 'GOV. LUIS CAVALCANTE', 'DEP. JOSÉ LÚCIO DE MELO', 'DEP. JOSÉ MARQUES DA SILVA', 'DIVALDO SURUAGY', 'DOM PEDRO I', 'DOM PEDRO II', 'HERMETO PASCOAL', 'JOÃO ANGELINO DOS SANTOS', 'JOSÉ BERNARDES NETO', 'JOSÉ FRANCISCO DE BRITO', 'JOSÉ JOVINO DA SILVA', 'JOSÉ ROCHA', 'LUIZ EUSTÁQUIO TOLEDO', 'MANOEL PEREIRA FILHO', 'NOSSA SENHORA APARECIDA', 'PRES. GARRASTAZU MÉDICE', 'PROFº JOSÉ MOACIR TEÓFILO', 'PROFº MURILO ROCHA MENDES', 'ULISSES LOPES DE OLIVEIRA', 'VER. JOSÉ BEZERRA LEITE'].map(n => 'ESC. DE ENS. FUND. ' + n);
     const dget = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v } catch (e) { return d } }, dset = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch (e) { } };
@@ -3003,12 +3037,15 @@
     $('#cpf').onkeydown = e => { if (e.key === 'Enter') $('#b1').click() };
     $('#b1').onclick = async () => {
       const c = $('#cpf').value; $('#e1').textContent = ''; if (!cpfOk(c)) { $('#e1').textContent = 'CPF inválido. Confira os 11 números.'; return }
-      $('#b1').disabled = true; try {
+      const b1 = $('#b1'), oldB1 = b1.textContent;
+      b1.disabled = true; b1.textContent = 'Verificando…';
+      try {
         const r = await api({ action: 'login', cpf: c }); if (!r.ok) throw r.erro || 0;
         U = { cpf: c, nome: r.nome || '', funcoes: r.funcoes || {}, escolas: r.escolas || [], emails: r.emails || {} };
         if (U.escolas.length) mostraLista(); else await abreVinculo()
       }
-      catch (x) { $('#e1').textContent = typeof x === 'string' ? x : 'Não foi possível conectar. Verifique a internet e tente de novo.' } $('#b1').disabled = false
+      catch (x) { $('#e1').textContent = typeof x === 'string' ? x : 'Não foi possível conectar. Verifique a internet e tente de novo.' }
+      finally { b1.disabled = false; b1.textContent = oldB1; }
     };
     function mostraLista() {
       ESC = ''; $('#hi').textContent = 'Olá, ' + U.nome + '.';
@@ -3020,6 +3057,9 @@
       } else if (U.escolas.length == 1) {
         pick(0);
         if (PARAM_ETAPA) $('#b2').click();
+        else if (!PREFETCH_LOAD[U.escolas[0]]) {
+          PREFETCH_LOAD[U.escolas[0]] = api({ action: 'load', cpf: U.cpf, escola: U.escolas[0] }).catch(() => null);
+        }
       }
     }
     async function abreVinculo() {
@@ -3049,9 +3089,14 @@
     };
     $('#esc').onclick = e => { const b = e.target.closest('.escola'); if (b) pick(+b.dataset.n) };
     $('#b2').onclick = async () => {
-      $('#b2').disabled = true; $('#e2').textContent = ''; try {
-        const r = await api({ action: 'load', cpf: U.cpf, escola: ESC }); if (!r.ok) throw 0;
-        D = {}; done = {}; for (const k in r.respostas) D[k] = parse(k, r.respostas[k]); (r.concluidas || []).forEach(k => done[k] = 1); PRAZO = r.prazo || ''; ENC = !!r.encerrado; OBS = r.obs || {}; ADMV = false;
+      const b2 = $('#b2'), oldB2 = b2.textContent;
+      b2.disabled = true; b2.textContent = 'Abrindo…'; $('#e2').textContent = '';
+      try {
+        let r = PREFETCH_LOAD[ESC] ? await PREFETCH_LOAD[ESC] : null;
+        delete PREFETCH_LOAD[ESC];
+        if (!r || !r.ok) r = await api({ action: 'load', cpf: U.cpf, escola: ESC });
+        if (!r.ok) throw 0;
+        D = {}; done = {}; for (const k in (r.respostas || {})) D[k] = parse(k, r.respostas[k]); (r.concluidas || []).forEach(k => done[k] = 1); PRAZO = r.prazo || ''; ENC = !!r.encerrado; OBS = r.obs || {}; ADMV = false;
         const locEm = localStorage.getItem('rre26:esc_email:' + ESC) || ''; ESC_EMAIL = r.email || (U && U.emails && U.emails[ESC]) || locEm || ''; if (ESC_EMAIL) { if (U && U.emails) U.emails[ESC] = ESC_EMAIL; try { localStorage.setItem('rre26:esc_email:' + ESC, ESC_EMAIL); } catch (err) { } }
         if (!D.ident) { const fn = (U.funcoes || {})[ESC] || ''; D.ident = { unidade: ESC, turnos: [], etapas: [], data: new Date().toISOString().slice(0, 10), diretor: /^Diretor/.test(fn) ? U.nome : '', vice: /^Vice/.test(fn) ? U.nome : '', coord: /^Coordenador/.test(fn) ? U.nome : '' } }
         savedSnapshot = {}; S.forEach(x => { savedSnapshot[x.id] = ser(x) });
@@ -3060,7 +3105,8 @@
         } else {
           i = S.findIndex(s => !done[s.id]); if (i < 0) i = S.length - 1;
         } $('#login').style.display = 'none'; $('#app').style.display = 'grid'; saveSession(); draw()
-      } catch (x) { $('#e2').textContent = 'Não foi possível carregar seu relatório. Tente novamente.'; $('#b2').disabled = false }
+      } catch (x) { $('#e2').textContent = 'Não foi possível carregar seu relatório. Tente novamente.'; }
+      finally { b2.disabled = false; b2.textContent = oldB2; }
     };
     function parse(k, v) { const s = S.find(x => x.id == k); if (s && s.type !== 'txt') { try { return JSON.parse(v) } catch (e) { } } return v }
     function toggleMenu(open) {
@@ -3593,6 +3639,7 @@
       try {
         const r = await api({ action: 'admin_obs', senha: ADM, escola: ESC, etapa: s.id, titulo: s.t, texto: t, appUrl: location.origin + location.pathname });
         if (!r.ok) throw r.erro || 0;
+        if (ADM_CACHE[ESC]) ADM_CACHE[ESC].obs = Object.assign({}, OBS);
         if (t) {
           if (r.emailEnviado) {
             toast('Observação salva! E-mail de notificação enviado para a escola com sucesso.');
@@ -3658,6 +3705,8 @@
           if (prevObs) OBS[s.id] = prevObs;
           draw(); scrollTo(0, y);
           toast((r && r.erro) || 'Não foi possível aprovar na planilha.');
+        } else if (ADM_CACHE[ESC]) {
+          ADM_CACHE[ESC].obs = Object.assign({}, OBS);
         }
       }).catch(() => {
         if (prevObs) OBS[s.id] = prevObs;
@@ -4055,14 +4104,9 @@
       }
       if (b.dataset.o !== undefined) {
         const escName = b.dataset.o;
-        const oldText = b.textContent;
-        b.disabled = true;
-        b.textContent = 'Abrindo…';
-        try {
-          const r = await api({ action: 'admin_relatorio', senha: ADM, escola: escName });
-          if (!r.ok) throw r.erro || 0;
+        const applyAdmRel = (r, resetStep) => {
           D = {};
-          for (const k in r.respostas) D[k] = parse(k, r.respostas[k]);
+          for (const k in (r.respostas || {})) D[k] = parse(k, r.respostas[k]);
           done = {};
           (r.concluidas || []).forEach(k => done[k] = 1);
           OBS = r.obs || {};
@@ -4076,7 +4120,36 @@
           savedSnapshot = {};
           S.forEach(x => { savedSnapshot[x.id] = ser(x) });
           ADMV = true;
-          i = 0;
+          if (resetStep) i = 0;
+        };
+        const cached = ADM_CACHE[escName];
+        if (cached) {
+          applyAdmRel(cached, true);
+          saveSession();
+          $('#adm').style.display = 'none';
+          $('#app').style.display = 'grid';
+          draw();
+          api({ action: 'admin_relatorio', senha: ADM, escola: escName }).then(r => {
+            if (!r || !r.ok) return;
+            ADM_CACHE[escName] = r;
+            if (ADMV && ESC === escName && $('#app').style.display !== 'none') {
+              const curStep = i;
+              applyAdmRel(r, false);
+              i = curStep;
+              saveSession();
+              draw();
+            }
+          }).catch(() => { });
+          return;
+        }
+        const oldText = b.textContent;
+        b.disabled = true;
+        b.textContent = 'Abrindo…';
+        try {
+          const r = await api({ action: 'admin_relatorio', senha: ADM, escola: escName });
+          if (!r || !r.ok) throw (r && r.erro) || 0;
+          ADM_CACHE[escName] = r;
+          applyAdmRel(r, true);
           saveSession();
           $('#adm').style.display = 'none';
           $('#app').style.display = 'grid';
@@ -4090,15 +4163,20 @@
         return;
       }
       if (b.dataset.g !== undefined) {
+        const escName = b.dataset.g;
         b.disabled = true;
         const oldText = b.textContent;
         b.textContent = 'Gerando…';
         try {
-          const r = await api({ action: 'admin_relatorio', senha: ADM, escola: b.dataset.g });
-          if (!r.ok) throw r.erro || 0;
+          let r = ADM_CACHE[escName];
+          if (!r || !r.ok) {
+            r = await api({ action: 'admin_relatorio', senha: ADM, escola: escName });
+            if (!r || !r.ok) throw (r && r.erro) || 0;
+            ADM_CACHE[escName] = r;
+          }
           D = {};
-          for (const k in r.respostas) D[k] = parse(k, r.respostas[k]);
-          ESC = b.dataset.g;
+          for (const k in (r.respostas || {})) D[k] = parse(k, r.respostas[k]);
+          ESC = escName;
           D.ident = D.ident || {};
           D.vida = D.vida || {};
           D.acomp = D.acomp || {};
@@ -4190,6 +4268,7 @@
           ADM = sess.adm;
           if (sess.escola) {
             ESC = sess.escola;
+            ESC_EMAIL = sess.email || '';
             D = sess.D || {};
             done = sess.done || {};
             OBS = sess.OBS || {};
@@ -4206,9 +4285,15 @@
 
             api({ action: 'admin_relatorio', senha: ADM, escola: sess.escola }).then(r => {
               if (!r || !r.ok) return;
-              for (const k in r.respostas) D[k] = parse(k, r.respostas[k]);
+              ADM_CACHE[sess.escola] = r;
+              D = {};
+              for (const k in (r.respostas || {})) D[k] = parse(k, r.respostas[k]);
+              done = {};
               (r.concluidas || []).forEach(k => done[k] = 1);
               OBS = r.obs || {};
+              if (r.email !== undefined) ESC_EMAIL = r.email || '';
+              savedSnapshot = {};
+              S.forEach(x => { savedSnapshot[x.id] = ser(x) });
               saveSession();
               draw();
             }).catch(() => { });
