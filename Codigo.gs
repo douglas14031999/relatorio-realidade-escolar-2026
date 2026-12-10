@@ -121,7 +121,7 @@ function doGet() { return out({ ok: true, servico: 'Relatório da Realidade Esco
 function doPost(e) {
   _CACHE = {};
   _ACTIVE_LOCK = null;
-  const READ_ACTIONS = { login: 1, disponiveis: 1, load: 1, foto: 1, admin_resumo: 1, admin_relatorio: 1 };
+  const READ_ACTIONS = { login: 1, disponiveis: 1, load: 1, foto: 1, admin_resumo: 1, admin_relatorio: 1, admin_lote: 1 };
   let req;
   try {
     if (!e || !e.postData || !e.postData.contents) {
@@ -899,6 +899,39 @@ function admin(r) {
       email: escObj ? (escObj.email || '') : '',
       responsavel: escObj ? (escObj.nome || '') : ''
     };
+  }
+  if (a === 'admin_lote') {
+    const respPorEsc = {}, concPorEsc = {};
+    const sResp = aba('Respostas'), lrResp = sResp.getLastRow();
+    if (lrResp > 1) {
+      sResp.getRange(2, 2, lrResp - 1, 6).getValues().forEach(l => {
+        const esc = String(l[0] || '').trim(); if (!esc) return;
+        if (!respPorEsc[esc]) { respPorEsc[esc] = {}; concPorEsc[esc] = []; }
+        respPorEsc[esc][l[1]] = l[3];
+        if (sim(l[5])) concPorEsc[esc].push(l[1]);
+      });
+    }
+    const obsPorEsc = {};
+    const sObs = aba('Observacoes'), lrObs = sObs.getLastRow();
+    if (lrObs > 1) {
+      sObs.getRange(2, 1, lrObs - 1, 7).getValues().forEach(l => {
+        const esc = String(l[0] || '').trim(); if (!esc) return;
+        if (!obsPorEsc[esc]) obsPorEsc[esc] = {};
+        obsPorEsc[esc][l[1]] = { texto: l[3], data: dia(l[4]), status: String(l[5] || 'pendente'), atendida: dia(l[6]) };
+      });
+    }
+    const lote = {};
+    escolas().forEach(x => {
+      lote[x.escola] = {
+        ok: true,
+        respostas: respPorEsc[x.escola] || {},
+        concluidas: concPorEsc[x.escola] || [],
+        obs: obsPorEsc[x.escola] || {},
+        email: x.email || '',
+        responsavel: x.nome || ''
+      };
+    });
+    return { ok: true, lote };
   }
   if (a === 'admin_add') {
     const n = String(r.escola || '').trim();

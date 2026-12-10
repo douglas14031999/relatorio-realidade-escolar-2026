@@ -2841,6 +2841,10 @@
     const ESCOL = ['Ensino fundamental incompleto', 'Ensino fundamental completo', 'Ensino médio incompleto', 'Ensino médio completo', 'Magistério', 'Superior incompleto', 'Superior completo', 'Pós-graduação (especialização)', 'Mestrado', 'Doutorado'];
     const cg = r => r.cargo === 'Outro' ? (r.cargoOutro || 'Outro') : (r.cargo || '');
     const PH = {}; const ADM_CACHE = {}; const PREFETCH_LOAD = {}; let ADM = '', AD = [];
+    try { Object.assign(ADM_CACHE, JSON.parse(localStorage.getItem('rre26:adm_cache') || '{}')); } catch (e) { }
+    function saveAdmReportCache() {
+      try { localStorage.setItem('rre26:adm_cache', JSON.stringify(ADM_CACHE)); } catch (e) { }
+    }
     let U = null, ESC = '', i = 0, D = {}, done = {};
     const ser = s => (!s ? '' : s.type === 'txt' ? String(D[s.id] || '') : JSON.stringify(D[s.id] || {}));
     let savedSnapshot = {};
@@ -2971,8 +2975,8 @@
       }
       if (demo) { return demoApi(o) }
       const bodyStr = JSON.stringify(o);
-      const isRead = /^(login|disponiveis|load|foto|admin_resumo|admin_relatorio)$/.test(String(o.action || ''));
-      const timeoutMs = o.action === 'upload' ? 45000 : 20000;
+      const isRead = /^(login|disponiveis|load|foto|admin_resumo|admin_relatorio|admin_lote)$/.test(String(o.action || ''));
+      const timeoutMs = o.action === 'upload' ? 45000 : (isRead ? 7500 : 20000);
       const canKeepalive = !!ka && bodyStr.length < 60000;
       const attempt = async () => {
         const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -2993,14 +2997,14 @@
           if (tid) clearTimeout(tid);
         }
       };
-      try {
-        return await attempt();
-      } catch (err) {
-        if (isRead && !canKeepalive) {
-          await new Promise(res => setTimeout(res, 400));
+      const maxRetries = isRead && !canKeepalive ? 2 : 0;
+      for (let t = 0; ; t++) {
+        try {
           return await attempt();
+        } catch (err) {
+          if (t >= maxRetries) throw err;
+          await new Promise(res => setTimeout(res, 250 * (t + 1)));
         }
-        throw err;
       }
     }
     if (!demo && typeof fetch === 'function') {
@@ -3090,21 +3094,49 @@
     $('#esc').onclick = e => { const b = e.target.closest('.escola'); if (b) pick(+b.dataset.n) };
     $('#b2').onclick = async () => {
       const b2 = $('#b2'), oldB2 = b2.textContent;
+      const applyUserLoad = (r, resetStep) => {
+        D = {}; done = {}; for (const k in (r.respostas || {})) D[k] = parse(k, r.respostas[k]); (r.concluidas || []).forEach(k => done[k] = 1); PRAZO = r.prazo || ''; ENC = !!r.encerrado; OBS = r.obs || {}; ADMV = false;
+        const locEm = localStorage.getItem('rre26:esc_email:' + ESC) || ''; ESC_EMAIL = r.email || (U && U.emails && U.emails[ESC]) || locEm || ''; if (ESC_EMAIL) { if (U && U.emails) U.emails[ESC] = ESC_EMAIL; try { localStorage.setItem('rre26:esc_email:' + ESC, ESC_EMAIL); } catch (err) { } }
+        if (!D.ident) { const fn = (U.funcoes || {})[ESC] || ''; D.ident = { unidade: ESC, turnos: [], etapas: [], data: new Date().toISOString().slice(0, 10), diretor: /^Diretor/.test(fn) ? U.nome : '', vice: /^Vice/.test(fn) ? U.nome : '', coord: /^Coordenador/.test(fn) ? U.nome : '' } }
+        savedSnapshot = {}; S.forEach(x => { savedSnapshot[x.id] = ser(x) });
+        if (resetStep) {
+          if (PARAM_ETAPA && S.some(s => s.id === PARAM_ETAPA)) {
+            i = S.findIndex(s => s.id === PARAM_ETAPA);
+          } else {
+            i = S.findIndex(s => !done[s.id]); if (i < 0) i = S.length - 1;
+          }
+        }
+      };
+      const cacheKey = 'rre26:u_cache:' + String(U.cpf || '').replace(/\D/g, '') + ':' + ESC;
+      let cachedUser = null;
+      try { cachedUser = JSON.parse(localStorage.getItem(cacheKey) || 'null'); } catch (e) { }
+      if (cachedUser && cachedUser.ok) {
+        applyUserLoad(cachedUser, true);
+        $('#login').style.display = 'none'; $('#app').style.display = 'grid'; saveSession(); draw();
+        (PREFETCH_LOAD[ESC] || api({ action: 'load', cpf: U.cpf, escola: ESC })).then(r => {
+          delete PREFETCH_LOAD[ESC];
+          if (!r || !r.ok) return;
+          try { localStorage.setItem(cacheKey, JSON.stringify(r)); } catch (e) { }
+          if (!ADMV && $('#app').style.display !== 'none') {
+            const dirty = isStepDirty(S[i]);
+            if (!dirty) {
+              applyUserLoad(r, false);
+              saveSession();
+              draw();
+            }
+          }
+        }).catch(() => { });
+        return;
+      }
       b2.disabled = true; b2.textContent = 'Abrindo…'; $('#e2').textContent = '';
       try {
         let r = PREFETCH_LOAD[ESC] ? await PREFETCH_LOAD[ESC] : null;
         delete PREFETCH_LOAD[ESC];
         if (!r || !r.ok) r = await api({ action: 'load', cpf: U.cpf, escola: ESC });
         if (!r.ok) throw 0;
-        D = {}; done = {}; for (const k in (r.respostas || {})) D[k] = parse(k, r.respostas[k]); (r.concluidas || []).forEach(k => done[k] = 1); PRAZO = r.prazo || ''; ENC = !!r.encerrado; OBS = r.obs || {}; ADMV = false;
-        const locEm = localStorage.getItem('rre26:esc_email:' + ESC) || ''; ESC_EMAIL = r.email || (U && U.emails && U.emails[ESC]) || locEm || ''; if (ESC_EMAIL) { if (U && U.emails) U.emails[ESC] = ESC_EMAIL; try { localStorage.setItem('rre26:esc_email:' + ESC, ESC_EMAIL); } catch (err) { } }
-        if (!D.ident) { const fn = (U.funcoes || {})[ESC] || ''; D.ident = { unidade: ESC, turnos: [], etapas: [], data: new Date().toISOString().slice(0, 10), diretor: /^Diretor/.test(fn) ? U.nome : '', vice: /^Vice/.test(fn) ? U.nome : '', coord: /^Coordenador/.test(fn) ? U.nome : '' } }
-        savedSnapshot = {}; S.forEach(x => { savedSnapshot[x.id] = ser(x) });
-        if (PARAM_ETAPA && S.some(s => s.id === PARAM_ETAPA)) {
-          i = S.findIndex(s => s.id === PARAM_ETAPA);
-        } else {
-          i = S.findIndex(s => !done[s.id]); if (i < 0) i = S.length - 1;
-        } $('#login').style.display = 'none'; $('#app').style.display = 'grid'; saveSession(); draw()
+        try { localStorage.setItem(cacheKey, JSON.stringify(r)); } catch (e) { }
+        applyUserLoad(r, true);
+        $('#login').style.display = 'none'; $('#app').style.display = 'grid'; saveSession(); draw()
       } catch (x) { $('#e2').textContent = 'Não foi possível carregar seu relatório. Tente novamente.'; }
       finally { b2.disabled = false; b2.textContent = oldB2; }
     };
@@ -3639,7 +3671,7 @@
       try {
         const r = await api({ action: 'admin_obs', senha: ADM, escola: ESC, etapa: s.id, titulo: s.t, texto: t, appUrl: location.origin + location.pathname });
         if (!r.ok) throw r.erro || 0;
-        if (ADM_CACHE[ESC]) ADM_CACHE[ESC].obs = Object.assign({}, OBS);
+        if (ADM_CACHE[ESC]) { ADM_CACHE[ESC].obs = Object.assign({}, OBS); saveAdmReportCache(); }
         if (t) {
           if (r.emailEnviado) {
             toast('Observação salva! E-mail de notificação enviado para a escola com sucesso.');
@@ -3707,6 +3739,7 @@
           toast((r && r.erro) || 'Não foi possível aprovar na planilha.');
         } else if (ADM_CACHE[ESC]) {
           ADM_CACHE[ESC].obs = Object.assign({}, OBS);
+          saveAdmReportCache();
         }
       }).catch(() => {
         if (prevObs) OBS[s.id] = prevObs;
@@ -3778,6 +3811,33 @@
       }
     }
 
+    let _loteRunning = false;
+    async function prefetchAdminLote() {
+      if (_loteRunning || !ADM || demo) return;
+      _loteRunning = true;
+      try {
+        const r = await api({ action: 'admin_lote', senha: ADM });
+        if (r && r.ok && r.lote) {
+          Object.assign(ADM_CACHE, r.lote);
+          saveAdmReportCache();
+          return;
+        }
+      } catch (e) { }
+      try {
+        const pendentes = AD.filter(x => x.iniciada && !ADM_CACHE[x.escola]).map(x => x.escola);
+        for (let idx = 0; idx < pendentes.length; idx += 2) {
+          if ($('#adm').style.display === 'none') break;
+          await Promise.all(pendentes.slice(idx, idx + 2).map(escName =>
+            api({ action: 'admin_relatorio', senha: ADM, escola: escName }).then(res => {
+              if (res && res.ok) ADM_CACHE[escName] = res;
+            }).catch(() => { })
+          ));
+        }
+        saveAdmReportCache();
+      } finally {
+        _loteRunning = false;
+      }
+    }
     async function carrega() {
       const r = await api({ action: 'admin_resumo', senha: ADM, total: S.length });
       if (!r.ok) throw r.erro || 0;
@@ -3790,6 +3850,7 @@
       if (aemm) aemm.textContent = r.emailAdmin ? 'Avisos da SEMED enviados para ' + r.emailAdmin : 'Nenhum e-mail configurado.';
       saveAdminCache();
       adr();
+      setTimeout(() => { prefetchAdminLote().catch(() => { }); }, 150);
     }
     $('#b3').onclick = async () => {
       $('#e3').textContent = '';
@@ -4132,6 +4193,7 @@
           api({ action: 'admin_relatorio', senha: ADM, escola: escName }).then(r => {
             if (!r || !r.ok) return;
             ADM_CACHE[escName] = r;
+            saveAdmReportCache();
             if (ADMV && ESC === escName && $('#app').style.display !== 'none') {
               const curStep = i;
               applyAdmRel(r, false);
@@ -4149,6 +4211,7 @@
           const r = await api({ action: 'admin_relatorio', senha: ADM, escola: escName });
           if (!r || !r.ok) throw (r && r.erro) || 0;
           ADM_CACHE[escName] = r;
+          saveAdmReportCache();
           applyAdmRel(r, true);
           saveSession();
           $('#adm').style.display = 'none';
@@ -4173,6 +4236,7 @@
             r = await api({ action: 'admin_relatorio', senha: ADM, escola: escName });
             if (!r || !r.ok) throw (r && r.erro) || 0;
             ADM_CACHE[escName] = r;
+            saveAdmReportCache();
           }
           D = {};
           for (const k in (r.respostas || {})) D[k] = parse(k, r.respostas[k]);
