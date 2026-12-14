@@ -583,8 +583,12 @@
       padding: 12px 18px;
       border-radius: 12px;
       display: none;
-      z-index: 9;
+      z-index: 100;
       max-width: 90vw
+    }
+
+    body:has(.nav2.floating) .toast {
+      bottom: calc(82px + env(safe-area-inset-bottom, 0px))
     }
 
     .fin {
