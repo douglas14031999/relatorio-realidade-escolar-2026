@@ -2930,6 +2930,16 @@
       $('#app').style.display = 'none'; $('#login').style.display = 'grid';
       window.scrollTo(0, 0);
     }
+    function hasUnconcludedDraft(s) {
+      if (!s || s.type === 'fim' || done[s.id]) return false;
+      if (s.type === 'txt') return String(D[s.id] || '').trim() !== '';
+      if (s.type === 'acomp') return Object.values(D.acomp || {}).some(a => a && (a.ok || (a.pos || '').trim() || (a.mel || '').trim() || (a.sug || '').trim()));
+      if (s.type === 'vida') return Object.values(D.vida || {}).some(arr => Array.isArray(arr) && arr.some(v => v !== '' && v !== null && v !== undefined));
+      if (s.type === 'staff') return (D.staff || []).some(r => r && (r.nome || r.cargo));
+      if (s.type === 'anexo') return (D.anexo || []).some(r => r && (r.d || r.id));
+      if (s.type === 'ident') return !!(D.ident && (D.ident.diretor || D.ident.coord || D.ident.matric || D.ident.turmas || (D.ident.etapas && D.ident.etapas.length)));
+      return false;
+    }
     function isStepDirty(s) {
       if (!s || s.type === 'fim') return false;
       if (savedSnapshot[s.id] === undefined) return false;
@@ -2941,9 +2951,10 @@
       const o = OBS[s.id], adm = ADMV, ro = adm || (ENC && !(o && o.status === 'pendente'));
       if (ro || adm) return;
       const isDirty = isStepDirty(s);
+      const showSave = isDirty || hasUnconcludedDraft(s);
       const sv = $('#sv_btn'), nx = $('#nx'), svMsg = $('#sv'), er = $('#er');
       if (er && !isDirty) er.textContent = '';
-      if (sv) sv.style.display = isDirty ? 'inline-flex' : 'none';
+      if (sv) sv.style.display = showSave ? 'inline-flex' : 'none';
       if (nx) {
         nx.disabled = isDirty;
         nx.title = isDirty ? 'Salve as alterações para poder avançar' : '';
@@ -2956,6 +2967,9 @@
         } else if (done[s.id]) {
           svMsg.textContent = 'Etapa concluída e salva na planilha.';
           svMsg.style.color = 'var(--ok)';
+        } else if (showSave) {
+          svMsg.textContent = 'Rascunho preenchido. Clique em “Salvar” para concluir esta etapa.';
+          svMsg.style.color = 'var(--o)';
         } else {
           svMsg.textContent = 'Suas respostas são salvas automaticamente enquanto você escreve.';
           svMsg.style.color = 'var(--mu)';
@@ -3200,6 +3214,7 @@
       if (savedSnapshot[s.id] === undefined) savedSnapshot[s.id] = ser(s);
       const last = i === S.length - 1; let nb;
       const isDirty = isStepDirty(s);
+      const showSave = isDirty || hasUnconcludedDraft(s);
       if (adm) {
         nb = `<div class="nav2-right"><button type="button" class="btn sec" id="bp">Painel</button>${s.type === 'fim' ? '<button type="button" class="btn" id="pr_btn">Imprimir</button>' : `<button type="button" class="btn" id="nx" ${last ? 'disabled' : ''}>Próximo</button>`}</div>`;
       } else if (ro) {
@@ -3207,9 +3222,10 @@
       } else if (s.type === 'fim') {
         nb = `<div class="nav2-right"><button type="button" class="btn" id="sv_btn">Salvar</button><button type="button" class="btn sec" id="pr_btn" style="border-color:var(--g);color:var(--g);font-weight:600">Imprimir</button></div>`;
       } else {
-        nb = `<div class="nav2-right"><button type="button" class="btn" id="sv_btn" style="${isDirty ? '' : 'display:none'}">Salvar</button><button type="button" class="btn ${isDirty ? 'sec' : ''}" id="nx" ${isDirty ? 'disabled title="Salve as alterações para poder avançar"' : ''}>Próximo</button></div>`;
+        nb = `<div class="nav2-right"><button type="button" class="btn" id="sv_btn" style="${showSave ? '' : 'display:none'}">Salvar</button><button type="button" class="btn ${isDirty ? 'sec' : ''}" id="nx" ${isDirty ? 'disabled title="Salve as alterações para poder avançar"' : ''}>Próximo</button></div>`;
       }
-      h += `<div class="err" id="er"></div><div class="nav2"><button type="button" class="btn sec" id="bk" ${i ? '' : 'disabled'}>Voltar</button>${nb}</div>` + (ro ? '' : `<div class="saved" id="sv">${isDirty ? 'Há alterações não salvas. Clique em “Salvar” para confirmar.' : done[s.id] ? 'Etapa concluída e salva na planilha. ' : ''}Suas respostas são salvas automaticamente enquanto você escreve.</div>`);
+      const svInitialMsg = isDirty ? 'Há alterações não salvas. Clique em “Salvar” para confirmar.' : showSave ? 'Rascunho preenchido. Clique em “Salvar” para concluir esta etapa.' : (done[s.id] ? 'Etapa concluída e salva na planilha. ' : '') + 'Suas respostas são salvas automaticamente enquanto você escreve.';
+      h += `<div class="err" id="er"></div><div class="nav2"><button type="button" class="btn sec" id="bk" ${i ? '' : 'disabled'}>Voltar</button>${nb}</div>` + (ro ? '' : `<div class="saved" id="sv">${svInitialMsg}</div>`);
       saveSession();
       $('#card').innerHTML = h;
       $('#bk').onclick = () => { flush(); i--; draw(); scrollTo(0, 0) };
@@ -3321,7 +3337,7 @@
       },
       vida: s => { const V = D.vida || (D.vida = {}); if (!ET().length) return '<p>Nenhuma etapa foi marcada na identificação. Volte e selecione as etapas ofertadas.</p>'; return `<div class="tw"><table><tr><th>Etapa</th>${COLS.map(c => `<th>${c}</th>`).join('')}</tr>${ET().map(e => `<tr><td>${e}</td>${COLS.map((c, k) => `<td><input type="number" min="0" data-v="${e}|${k}" value="${esc((V[e] || [])[k] || '')}" aria-label="${e} ${c}"></td>`).join('')}</tr>`).join('')}<tr><th>Total</th>${COLS.map((c, k) => `<th id="tt${k}"></th>`).join('')}</tr></table></div>` },
       acomp: s => {
-        const L = (D.staff || []).filter(r => r.nome); if (!L.length) return '<p>Preencha primeiro o quadro de funcionários.</p>'; const A = D.acomp || (D.acomp = {});
+        const L = (D.staff || []).filter(r => r.nome); if (!L.length) return '<p>Preencha primeiro o quadro de funcionários.</p>'; if (!D.acomp || typeof D.acomp !== 'object' || Array.isArray(D.acomp)) D.acomp = {}; const A = D.acomp;
         return L.map((r, n) => { const a = A[r.nome] || {}; return `<div class="pf"><h3>${n + 1}. ${esc(r.nome)} <small style="color:var(--mu);font-weight:400">${esc(cg(r))}</small></h3><label>Cumpriu suas atribuições?</label><select data-a="${esc(r.nome)}" data-k="ok"><option value="">Selecione</option>${['Sim', 'Não'].map(o => `<option ${a.ok == o ? 'selected' : ''}>${o}</option>`).join('')}</select>${[['pos', 'Aspectos positivos'], ['mel', 'Pontos que precisam melhorar'], ['sug', 'Sugestões da equipe diretiva']].map(([k, l]) => `<label>${l}</label><textarea style="min-height:70px" data-a="${esc(r.nome)}" data-k="${k}">${esc(a[k] || '')}</textarea>`).join('')}</div>` }).join('')
       },
       anexo: s => { const L = D.anexo || (D.anexo = [{}, {}, {}, {}, {}]); const o = OBS.anexo; if (!ADMV && !(ENC && !(o && o.status === 'pendente'))) while (L.length < 5) L.push({}); return L.map((r, n) => `<div class="pf"><h3>Evidência ${n + 1}</h3><label>Descrição</label><input type="text" data-r="${n}" data-k="d" value="${esc(r.d || '')}"><label style="margin-bottom:8px">Foto</label><div><input type="file" class="vh" accept="image/*" data-up="${n}" id="up${n}"><label class="btn sec" for="up${n}" style="display:inline-block;margin:0;cursor:pointer">${r.id ? 'Trocar foto' : 'Enviar foto'}</label><span class="saved" id="us${n}" style="margin-left:10px"></span><div id="ph${n}">${r.id && PH[r.id] ? `<img class="ev" src="${PH[r.id]}" alt="">` : ''}</div></div></div>`).join('') },
@@ -3334,7 +3350,7 @@
       const t = e.target, s = S[i]; if (!s || !t.closest || !t.closest('#card') || t.id === 'obt' || t.id === 'quick_esc_email' || ADMV) return;
       if (s.type === 'txt') { D[s.id] = t.value; $('#ct').textContent = t.value.length + ' caracteres' }
       else if (t.dataset.v) { const [e2, k] = t.dataset.v.split('|'); (D.vida[e2] = D.vida[e2] || [])[k] = t.value; tot() }
-      else if (t.dataset.a) { const A = D.acomp[t.dataset.a] = D.acomp[t.dataset.a] || {}; A[t.dataset.k] = t.value }
+      else if (t.dataset.a) { const root = (D.acomp && typeof D.acomp === 'object' && !Array.isArray(D.acomp)) ? D.acomp : (D.acomp = {}); const A = root[t.dataset.a] = root[t.dataset.a] || {}; A[t.dataset.k] = t.value }
       else if (t.dataset.f) { D.fim[t.dataset.f] = t.value }
       else if (t.dataset.r !== undefined) { D[s.type][+t.dataset.r][t.dataset.k] = t.value }
       else if (t.dataset.c) { D.ident[t.dataset.c] = [...document.querySelectorAll(`[data-c="${t.dataset.c}"]:checked`)].map(x => x.value) }
@@ -3346,7 +3362,7 @@
       if (t.dataset.c) { D.ident[t.dataset.c] = [...document.querySelectorAll(`[data-c="${t.dataset.c}"]:checked`)].map(x => x.value) }
       else if (t.dataset.k && s.type === 'ident') { D.ident[t.dataset.k] = t.value }
       else if (t.dataset.r !== undefined) { D[s.type][+t.dataset.r][t.dataset.k] = t.value }
-      else if (t.dataset.a) { const A = D.acomp[t.dataset.a] = D.acomp[t.dataset.a] || {}; A[t.dataset.k] = t.value }
+      else if (t.dataset.a) { const root = (D.acomp && typeof D.acomp === 'object' && !Array.isArray(D.acomp)) ? D.acomp : (D.acomp = {}); const A = root[t.dataset.a] = root[t.dataset.a] || {}; A[t.dataset.k] = t.value }
       updateDirtyUI();
     });
     function tot() { COLS.forEach((c, k) => { const el = $('#tt' + k); if (el) el.textContent = ET().reduce((a, e) => a + (+((D.vida[e] || [])[k]) || 0), 0) }) }
@@ -3361,7 +3377,7 @@
       if (s.type === 'txt' && (D[s.id] || '').trim().length < 10) return 'Escreva ao menos uma frase para continuar.';
       if (s.type === 'ident') { const d = D.ident; if (!d.diretor || !d.coord || !d.matric || !d.turmas) return 'Preencha diretor(a), coordenador(a), matriculados e turmas.'; if (!(d.etapas || []).length) return 'Marque ao menos uma etapa ou modalidade ofertada.' }
       if (s.type === 'staff') { if (!D.staff.some(r => r.nome && r.cargo)) return 'Informe ao menos um profissional com nome e cargo.'; if (D.staff.some(r => r.cargo === 'Outro' && !r.cargoOutro)) return 'Informe qual é o cargo nas linhas marcadas como “Outro”.' }
-      if (s.type === 'acomp') { const L = (D.staff || []).filter(r => r.nome); if (L.some(r => !(D.acomp[r.nome] || {}).ok)) return 'Indique “Sim” ou “Não” para cada profissional.' }
+      if (s.type === 'acomp') { const L = (D.staff || []).filter(r => r.nome); if (L.some(r => !((D.acomp || {})[r.nome] || {}).ok)) return 'Indique “Sim” ou “Não” para cada profissional.' }
       if (s.type === 'fim') return ''; return ''
     }
     const pend = {}; let timer = 0, saveQ = Promise.resolve(), saving = 0;
