@@ -2450,6 +2450,48 @@
       border-top: 1px solid var(--ln)
     }
 
+    #app .nav2.floating {
+      position: fixed;
+      bottom: 0;
+      z-index: 40;
+      margin-top: 0;
+      padding: 12px 24px;
+      background: var(--card);
+      border: 1px solid var(--ln);
+      border-bottom: none;
+      border-radius: 14px 14px 0 0;
+      box-shadow: 0 -8px 28px rgba(15, 23, 42, .12);
+      box-sizing: border-box
+    }
+
+    @media(max-width:560px) {
+      #app .nav2.floating {
+        flex-direction: row;
+        align-items: center;
+        padding: 10px 14px;
+        gap: 8px
+      }
+
+      #app .nav2.floating button,
+      #app .nav2.floating .nav2-right button {
+        width: auto;
+        padding: 10px 14px;
+        font-size: 13.5px
+      }
+
+      #app .nav2.floating .nav2-right {
+        width: auto;
+        flex-direction: row;
+        gap: 8px
+      }
+    }
+
+    @media print {
+      #app .nav2.floating {
+        display: none !important
+      }
+    }
+
     #app .saved {
       margin-top: 12px;
       font-size: 13.5px;
@@ -2975,7 +3017,30 @@
           svMsg.style.color = 'var(--mu)';
         }
       }
+      updateFloatingNav();
     }
+    function updateFloatingNav() {
+      const appEl = $('#app');
+      const card = $('#card');
+      const nav = card ? card.querySelector('.nav2') : null;
+      const anchor = $('#nav_anchor');
+      if (!appEl || appEl.style.display === 'none' || !card || !nav || !anchor) return;
+      const anchorTop = anchor.getBoundingClientRect().top;
+      if (anchorTop > window.innerHeight - 16) {
+        if (!nav.classList.contains('floating')) anchor.style.height = nav.offsetHeight + 'px';
+        const cr = card.getBoundingClientRect();
+        nav.style.left = Math.max(8, cr.left) + 'px';
+        nav.style.width = Math.min(cr.width, window.innerWidth - 16) + 'px';
+        nav.classList.add('floating');
+      } else {
+        nav.classList.remove('floating');
+        nav.style.left = '';
+        nav.style.width = '';
+        anchor.style.height = '';
+      }
+    }
+    window.addEventListener('scroll', updateFloatingNav, { passive: true });
+    window.addEventListener('resize', updateFloatingNav, { passive: true });
     const urlParams = new URLSearchParams(window.location.search);
     const PARAM_ESCOLA = urlParams.get('escola') || '';
     const PARAM_ETAPA = urlParams.get('etapa') || '';
@@ -3225,9 +3290,10 @@
         nb = `<div class="nav2-right"><button type="button" class="btn" id="sv_btn" style="${showSave ? '' : 'display:none'}">Salvar</button><button type="button" class="btn ${isDirty ? 'sec' : ''}" id="nx" ${isDirty ? 'disabled title="Salve as alterações para poder avançar"' : ''}>Próximo</button></div>`;
       }
       const svInitialMsg = isDirty ? 'Há alterações não salvas. Clique em “Salvar” para confirmar.' : showSave ? 'Rascunho preenchido. Clique em “Salvar” para concluir esta etapa.' : (done[s.id] ? 'Etapa concluída e salva na planilha. ' : '') + 'Suas respostas são salvas automaticamente enquanto você escreve.';
-      h += `<div class="err" id="er"></div><div class="nav2"><button type="button" class="btn sec" id="bk" ${i ? '' : 'disabled'}>Voltar</button>${nb}</div>` + (ro ? '' : `<div class="saved" id="sv">${svInitialMsg}</div>`);
+      h += `<div class="err" id="er"></div><div id="nav_anchor"></div><div class="nav2"><button type="button" class="btn sec" id="bk" ${i ? '' : 'disabled'}>Voltar</button>${nb}</div>` + (ro ? '' : `<div class="saved" id="sv">${svInitialMsg}</div>`);
       saveSession();
       $('#card').innerHTML = h;
+      updateFloatingNav();
       $('#bk').onclick = () => { flush(); i--; draw(); scrollTo(0, 0) };
       const nxBtn = $('#nx');
       if (nxBtn) {
@@ -3272,7 +3338,7 @@
             clearTimeout(timer); delete pend[s.id];
             saveSession();
             $('#er').textContent = '';
-            if (!partialAcomp) svBtn.style.display = 'none';
+            svBtn.style.display = 'none';
             const nx = $('#nx');
             if (nx) {
               nx.disabled = false;
@@ -3281,6 +3347,7 @@
             }
             setSv(partialAcomp ? 'Salvando progresso na planilha…' : 'Salvando na planilha…', 'var(--mu)');
             updateSidebarProgress();
+            updateFloatingNav();
             syncStep(
               s.id,
               s.t,
