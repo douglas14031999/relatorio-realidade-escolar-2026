@@ -3261,25 +3261,33 @@
           };
         } else {
           svBtn.onclick = () => {
-            const m = check(s); $('#er').textContent = m; if (m) return;
+            const m = check(s);
+            const partialAcomp = s.type === 'acomp' && !!m;
+            if (m && !partialAcomp) { $('#er').textContent = m; return; }
             if (s.type === 'staff') D.staff = D.staff.filter(r => r.nome || r.cargo);
             if (s.type === 'anexo') D.anexo = D.anexo.filter(r => r.d || r.id);
             if (s.type === 'ident') D.ident.unidade = ESC;
-            done[s.id] = 1;
+            if (!partialAcomp) done[s.id] = 1;
             savedSnapshot[s.id] = ser(s);
             clearTimeout(timer); delete pend[s.id];
             saveSession();
             $('#er').textContent = '';
-            svBtn.style.display = 'none';
+            if (!partialAcomp) svBtn.style.display = 'none';
             const nx = $('#nx');
             if (nx) {
               nx.disabled = false;
               nx.removeAttribute('title');
               nx.classList.remove('sec');
             }
-            setSv('Salvando na planilha…', 'var(--mu)');
+            setSv(partialAcomp ? 'Salvando progresso na planilha…' : 'Salvando na planilha…', 'var(--mu)');
             updateSidebarProgress();
-            syncStep(s.id, s.t, ser(s), true, 'Etapa salva com sucesso!');
+            syncStep(
+              s.id,
+              s.t,
+              ser(s),
+              !partialAcomp,
+              partialAcomp ? 'Progresso salvo! Indique “Sim” ou “Não” para todos os profissionais para concluir.' : 'Etapa salva com sucesso!'
+            );
           };
         }
       }
