@@ -3238,22 +3238,24 @@
     function goTo(n) { if (isNaN(n) || n === i) return; toggleMenu(false); flush(); i = n; draw(); scrollTo(0, 0) }
     $('#nav').onclick = e => { const l = e.target.closest('[data-go]'); if (l) goTo(+l.dataset.go) };
     $('#nav').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { const l = e.target.closest('[data-go]'); if (l) { e.preventDefault(); goTo(+l.dataset.go) } } };
+    const isObsRev = o => !!o && (o.status === 'revisao' || o.status === 'atendida');
+    const obsApprovedDate = o => brd((o && (o.aprovada || o.atendida)) || '');
     function obsEd(s) {
-      const o = OBS[s.id];
-      const st = !o ? '' : o.status === 'pendente' ? 'Pendente desde ' + brd(o.data) + '. Aguardando a correção da escola.' : o.status === 'revisao' ? 'A escola enviou a correção em ' + brd(o.atendida) + '. Aguardando a sua aprovação.' : 'Aprovada em ' + brd(o.aprovada) + '.';
+      const o = OBS[s.id], rev = isObsRev(o), apDt = obsApprovedDate(o);
+      const st = !o ? '' : o.status === 'pendente' ? 'Pendente desde ' + brd(o.data) + '. Aguardando a correção da escola.' : rev ? 'A escola enviou a correção' + (o.atendida ? ' em ' + brd(o.atendida) : '') + '. Aguardando a sua aprovação.' : (apDt ? 'Aprovada em ' + apDt + '.' : 'Aprovada.');
       const emInfo = ESC_EMAIL ?
         `<div style="font-size:12px;color:var(--g);margin-bottom:10px;display:flex;align-items:center;gap:6px">✉ Notificação por e-mail será enviada para: <b>${esc(ESC_EMAIL)}</b></div>` :
         `<div style="font-size:12px;color:var(--o);margin-bottom:10px;background:#fff8ee;padding:6px 12px;border-radius:6px;border:1px solid #ffd8a8;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px"><span>⚠ <b>Aviso:</b> Esta escola ainda não possui e-mail cadastrado na planilha.</span><button type="button" class="btn sec" id="btn_adm_set_esc_email" style="padding:3px 10px;font-size:11px">Cadastrar e-mail</button></div>`;
-      return `<div class="ob ${o ? o.status : ''}"><label for="obt" style="margin-top:0">Observação da SEMED para esta etapa</label>${emInfo}<textarea id="obt" style="min-height:90px" placeholder="Escreva o ajuste que a escola deve fazer. Deixe em branco e salve para remover.">${esc(o ? o.texto : '')}</textarea><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="btn sec" id="obs">${o ? 'Salvar e reabrir para correção' : 'Salvar observação'}</button>${o && o.status === 'revisao' ? '<button class="btn" id="oba">Aprovar correção</button>' : ''}</div><div class="saved" id="obm" style="color:var(--mu)">${st}</div></div>`
+      return `<div class="ob ${o ? o.status : ''}"><label for="obt" style="margin-top:0">Observação da SEMED para esta etapa</label>${emInfo}<textarea id="obt" style="min-height:90px" placeholder="Escreva o ajuste que a escola deve fazer. Deixe em branco e salve para remover.">${esc(o ? o.texto : '')}</textarea><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="btn sec" id="obs">${o ? 'Salvar e reabrir para correção' : 'Salvar observação'}</button>${rev ? '<button class="btn" id="oba">Aprovar correção</button>' : ''}</div><div class="saved" id="obm" style="color:var(--mu)">${st}</div></div>`
     }
     function banners(s) {
-      const o = OBS[s.id], pd = o && o.status === 'pendente'; let b = '';
+      const o = OBS[s.id], pd = o && o.status === 'pendente', rev = isObsRev(o), apDt = obsApprovedDate(o); let b = '';
       if (!ADMV && !ESC_EMAIL) {
         b += `<div class="ob pendente" style="border-left-color:var(--o);background:#fff9e6;margin-bottom:14px"><b>Aviso: E-mail da escola não informado</b><p style="margin:4px 0 8px">Informe o e-mail de contato da escola para receber os alertas e observações da SEMED diretamente na sua caixa de entrada.</p><div style="display:flex;gap:8px;flex-wrap:wrap"><input type="email" id="quick_esc_email" placeholder="diretor@exemplo.com" style="flex:1;max-width:280px;padding:6px 10px;font-size:13px"><button class="btn" id="btn_save_esc_email" style="padding:6px 14px;font-size:13px">Salvar e-mail</button></div></div>`;
       }
       if (!ADMV && ENC) b += `<div class="fin">O prazo de edição terminou em ${brd(PRAZO)}. ${pd ? 'Esta etapa foi reaberta pela SEMED para ajuste.' : 'O relatório está disponível apenas para visualização e impressão.'}</div>`;
       else if (!ADMV && PRAZO) b += `<div class="fin">Prazo para edição: até ${brd(PRAZO)}.</div>`;
-      if (!ADMV && o) b += `<div class="ob ${o.status}"><b>Observação da SEMED · ${brd(o.data)}</b><p>${esc(o.texto)}</p><small>${pd ? 'Ajuste esta etapa e clique em “Salvar e continuar” para enviar a correção à SEMED.' : o.status === 'revisao' ? 'Correção enviada em ' + brd(o.atendida) + '. Aguardando a aprovação da SEMED.' : 'Correção aprovada pela SEMED em ' + brd(o.aprovada) + '.'}</small></div>`;
+      if (!ADMV && o) b += `<div class="ob ${o.status}"><b>Observação da SEMED · ${brd(o.data)}</b><p>${esc(o.texto)}</p><small>${pd ? 'Ajuste esta etapa e clique em “Salvar e continuar” para enviar a correção à SEMED.' : rev ? 'Correção enviada' + (o.atendida ? ' em ' + brd(o.atendida) : '') + '. Aguardando a aprovação da SEMED.' : (apDt ? 'Correção aprovada pela SEMED em ' + apDt + '.' : 'Correção aprovada pela SEMED.')}</small></div>`;
       return b
     }
     function updateSidebarProgress() {
